@@ -1,0 +1,11 @@
+[package]
+name = "eeaao-ble-win"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+eeaao-core = { path = "../core" }
+tokio.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true

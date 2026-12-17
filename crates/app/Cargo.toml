@@ -1,0 +1,29 @@
+[package]
+name = "eeaao-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "EEAAO"
+path = "src/main.rs"
+
+[dependencies]
+eeaao-core = { path = "../core" }
+eeaao-ble-win = { path = "../ble-win" }
+eeaao-input-win = { path = "../input-win" }
+eeaao-input-linux = { path = "../input-linux" }
+eeaao-net = { path = "../net" }
+eframe.workspace = true
+image.workspace = true
+qrcode.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+arboard.workspace = true
+tray-icon.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+winresource.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "eeaao-input-win"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+eeaao-core = { path = "../core" }
+eeaao-ble-win = { path = "../ble-win" }
+eeaao-net = { path = "../net" }
+arboard.workspace = true
+image.workspace = true
+sha2.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true

@@ -1,0 +1,20 @@
+[package]
+name = "eeaao-net"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+eeaao-core = { path = "../core" }
+serde.workspace = true
+serde_json.workspace = true
+qrcode.workspace = true
+arboard.workspace = true
+image.workspace = true
+tokio.workspace = true
+chacha20poly1305.workspace = true
+x25519-dalek.workspace = true
+sha2.workspace = true
+rand.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows.workspace = true

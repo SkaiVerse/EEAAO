@@ -1,0 +1,21 @@
+# Build output
+/target/
+**/target/
+
+# Packaged binaries
+/EEAAO.exe
+*.exe
+
+# Distributable archives
+*.zip
+
+# Local runtime data (settings/logs/cache) if ever present
+/eeaao_data/
+settings.json
+*.log
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
