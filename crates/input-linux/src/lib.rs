@@ -607,6 +607,35 @@ mod linux_x11 {
             Some(edge)
         }
 
+        fn force_release_all_mods(&mut self) {
+            let map = [
+                0xFFE3u32, // Control_L
+                0xFFE4u32, // Control_R
+                0xFFE1u32, // Shift_L
+                0xFFE2u32, // Shift_R
+                0xFFE9u32, // Alt_L
+                0xFFEAu32, // Alt_R
+                0xFFEBu32, // Super_L
+                0xFFECu32, // Super_R
+            ];
+            for sym in map {
+                if let Some(kc) = self.keymap.keycode_for_sym(sym) {
+                    let _ = xtest::fake_input(
+                        &self.conn,
+                        KEY_RELEASE_EVENT,
+                        kc,
+                        0,
+                        self.root,
+                        0,
+                        0,
+                        0,
+                    );
+                }
+            }
+            let _ = self.conn.flush();
+            self.injected_mods = 0;
+        }
+
         fn sync_x11_mods(&mut self, target_mods: u8) {
             let map = [
                 (0x01u8, 0xFFE3u32), // Control_L
@@ -794,7 +823,7 @@ mod linux_x11 {
                         self.return_local("Peer disconnected — returned to Linux Mint");
                     }
                     if self.controlled_by_peer.as_deref() == Some(&ev.peer_id) {
-                        self.sync_x11_mods(0);
+                        self.force_release_all_mods();
                         self.controlled_by_peer = None;
                         self.controlled_peer_name = None;
                         self.refresh_snapshot(None);
@@ -804,7 +833,7 @@ mod linux_x11 {
                     if self.is_remote() {
                         self.return_local("Unpaired by host");
                     }
-                    self.sync_x11_mods(0);
+                    self.force_release_all_mods();
                     self.controlled_by_peer = None;
                     self.controlled_peer_name = None;
                     {
@@ -820,6 +849,8 @@ mod linux_x11 {
                     from_edge,
                     pos_norm,
                 } => {
+                    // Start every session from a clean modifier state.
+                    self.force_release_all_mods();
                     self.controlled_by_peer = Some(ev.peer_id);
                     self.controlled_peer_name = Some(ev.peer_host);
                     self.allowed_guest_edges = 0x0F;
@@ -855,7 +886,7 @@ mod linux_x11 {
                     self.guest_edge_guard.reset();
                 }
                 LanInboundKind::Leave => {
-                    self.sync_x11_mods(0);
+                    self.force_release_all_mods();
                     self.controlled_by_peer = None;
                     self.controlled_peer_name = None;
                     self.refresh_snapshot(Some("LAN controller left Linux Mint"));

@@ -3,7 +3,7 @@ pub mod clipfiles;
 use eeaao_ble_win::BleHidHandle;
 #[cfg(target_os = "windows")]
 use eeaao_core::ClipboardContent;
-use eeaao_core::{AppSettings, DeviceOs, DeviceRole};
+use eeaao_core::{applog, AppSettings, DeviceOs, DeviceRole};
 use eeaao_net::lan::{LanInboundEvent, LanServiceHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -138,7 +138,8 @@ mod win_input {
         SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_EXTENDEDKEY,
+        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+        KEYEVENTF_EXTENDEDKEY,
         KEYEVENTF_KEYUP, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
         MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
         MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, VIRTUAL_KEY, VK_LCONTROL, VK_LMENU,
@@ -454,6 +455,21 @@ mod win_input {
             self.active_id = target.id.clone();
             self.active_os = target.os;
             self.active_transport = target.transport.clone();
+            // Enter the new target with a clean input state: release any
+            // modifier left over on that device (from a previous session or a
+            // held switch shortcut) so it cannot turn the first keys into
+            // unwanted combos. This is the "keyboard dead right after switch"
+            // guard.
+            self.release_remote_target();
+            applog::info(
+                "switch",
+                format!(
+                    "switch_to -> {} (mods {:02X}, held {})",
+                    target.id,
+                    self.physical_hid_mods(),
+                    self.physical_keys.len()
+                ),
+            );
             self.virtual_cursor.reset_for_entry(from_edge);
 
             if matches!(self.active_transport, DeviceTransport::LanPeer { .. }) {
@@ -492,6 +508,7 @@ mod win_input {
                 return;
             }
             self.release_remote_target();
+            applog::info("switch", format!("return_local: {reason}"));
             self.remote_keys.clear();
             self.remote_buttons = 0;
             self.accum_dx = 0.0;
@@ -862,7 +879,7 @@ mod win_input {
                 } else {
                     vk_to_hid_usage(vk, scan, extended).unwrap_or(0)
                 };
-                let _ = self.lan.send_to_device(
+                let delivered = self.lan.send_to_device(
                     &self.active_id,
                     LanPacket::Key {
                         source_os: DeviceOs::Windows,
@@ -871,6 +888,16 @@ mod win_input {
                         down: key_down,
                     },
                 );
+                if !delivered && key_down {
+                    applog::warn(
+                        "keyboard",
+                        format!("LAN key delivery failed; target {} not connected", self.active_id),
+                    );
+                    if !self.lan.is_peer_connected(&self.active_id) {
+                        self.return_local("Peer disconnected — returned to Windows");
+                        return false;
+                    }
+                }
                 return true;
             }
 
@@ -1211,7 +1238,7 @@ mod win_input {
                         self.return_local("Peer disconnected — returned to Windows");
                     }
                     if self.controlled_by_peer.as_deref() == Some(&ev.peer_id) {
-                        self.sync_injected_mods(0);
+                        self.force_release_all_mods();
                         self.controlled_by_peer = None;
                         self.controlled_peer_name = None;
                         self.refresh_snapshot(None);
@@ -1225,7 +1252,7 @@ mod win_input {
                         self.return_local("Unpaired by host");
                     }
                     self.reset_relay_ble();
-                    self.sync_injected_mods(0);
+                    self.force_release_all_mods();
                     self.controlled_by_peer = None;
                     self.controlled_peer_name = None;
                     {
@@ -1243,6 +1270,8 @@ mod win_input {
                     from_edge,
                     pos_norm,
                 } => {
+                    // Start every session from a clean modifier state.
+                    self.force_release_all_mods();
                     self.controlled_by_peer = Some(ev.peer_id.clone());
                     self.controlled_peer_name = Some(ev.peer_host);
                     self.allowed_guest_edges = 0x0F;
@@ -1269,7 +1298,7 @@ mod win_input {
                     self.guest_edge_guard.reset();
                 }
                 LanInboundKind::Leave => {
-                    self.sync_injected_mods(0);
+                    self.force_release_all_mods();
                     self.controlled_by_peer = None;
                     self.controlled_peer_name = None;
                     self.refresh_snapshot(Some("LAN controller left Windows"));
@@ -1561,6 +1590,65 @@ mod win_input {
             }
         }
 
+        /// Cross-checks the tracked modifier keys against the real OS key state.
+        /// A dropped low-level hook event can otherwise leave a "phantom" held
+        /// modifier that gets stamped onto every forwarded key, making the
+        /// remote keyboard look completely dead.
+        fn reconcile_physical_mods(&mut self) {
+            // (VK, extended) for all eight modifier keys.
+            const MODS: [(u16, bool); 8] = [
+                (0xA2, false), // VK_LCONTROL
+                (0xA3, true),  // VK_RCONTROL
+                (0xA0, false), // VK_LSHIFT
+                (0xA1, false), // VK_RSHIFT
+                (0xA4, false), // VK_LMENU
+                (0xA5, true),  // VK_RMENU
+                (0x5B, true),  // VK_LWIN
+                (0x5C, true),  // VK_RWIN
+            ];
+            for (vk, ext) in MODS {
+                let os_down = unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 };
+                let id = (vk as u32) | ((ext as u32) << 16);
+                let tracked = self.physical_keys.contains_key(&id);
+                if os_down && !tracked {
+                    let bit = modifier_mask_from_vk(vk, 0, ext);
+                    if bit != 0 {
+                        self.physical_keys.insert(id, (bit, 0));
+                        applog::warn(
+                            "keyboard",
+                            format!("reconcile: modifier {vk:02X} down in OS but untracked; re-tracked"),
+                        );
+                    }
+                } else if !os_down && tracked {
+                    self.physical_keys.remove(&id);
+                    applog::warn(
+                        "keyboard",
+                        format!("reconcile: modifier {vk:02X} tracked but up in OS; cleared (stuck-modifier guard)"),
+                    );
+                }
+            }
+        }
+
+        /// Injects key-up for every modifier and clears bookkeeping. Safe to
+        /// call even when nothing is down; guarantees the target OS starts a
+        /// session from a clean modifier state.
+        fn force_release_all_mods(&mut self) {
+            let pairs = [
+                (VK_LCONTROL.0, false),
+                (VK_RCONTROL.0, true),
+                (VK_LSHIFT.0, false),
+                (VK_RSHIFT.0, false),
+                (VK_LMENU.0, false),
+                (VK_RMENU.0, true),
+                (VK_LWIN.0, true),
+                (VK_RWIN.0, true),
+            ];
+            for (vk, ext) in pairs {
+                inject_vk(vk, ext, false);
+            }
+            self.injected_mods = 0;
+        }
+
         fn sync_injected_mods(&mut self, target_mods: u8) {
             let pairs = [
                 (0x01u8, VK_LCONTROL.0, false),
@@ -1635,6 +1723,9 @@ mod win_input {
                 }
             }
             flush_pending_mouse(self, &mut pending_mouse);
+
+            // Keep modifier tracking honest even if a hook event was dropped.
+            self.reconcile_physical_mods();
 
             let now = self.now_ms();
 
