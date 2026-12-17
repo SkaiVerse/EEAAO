@@ -351,6 +351,7 @@ mod linux_x11 {
         clip_seq: u64,
         last_clip_hash: u64,
         suppress_clip_hash: Option<(u64, u64)>,
+        suppress_all_clip_until: u64,
         clip_dirty: bool,
     }
 
@@ -707,6 +708,7 @@ mod linux_x11 {
             let suppress = self
                 .suppress_clip_hash
                 .is_some_and(|(_, until)| now <= until);
+            let suppress_all = now <= self.suppress_all_clip_until;
 
             // 1. Check Nemo / GTK file copy (`x-special/gnome-copied-files` or `text/uri-list`)
             if let Some(files) = clipfiles_x11::try_read_x11_copied_files(
@@ -729,6 +731,7 @@ mod linux_x11 {
                 let h = hash_clip(&c);
                 if h != self.last_clip_hash
                     && !(suppress && self.suppress_clip_hash.is_some_and(|(sh, _)| sh == h))
+                    && !suppress_all
                 {
                     self.last_clip_hash = h;
                     self.clip_seq += 1;
@@ -745,6 +748,7 @@ mod linux_x11 {
                         let h = hash_clip(&c);
                         if h != self.last_clip_hash
                             && !(suppress && self.suppress_clip_hash.is_some_and(|(sh, _)| sh == h))
+                            && !suppress_all
                         {
                             self.last_clip_hash = h;
                             self.clip_seq += 1;
@@ -758,7 +762,7 @@ mod linux_x11 {
                     let h_px = img.height as u32;
                     let rgba = img.bytes.into_owned();
                     let raw_h = hash_bytes(&rgba);
-                    if raw_h != self.last_clip_hash {
+                    if raw_h != self.last_clip_hash && !suppress_all {
                         self.last_clip_hash = raw_h;
                         self.clip_seq += 1;
                         let seq = self.clip_seq;
@@ -1037,6 +1041,8 @@ mod linux_x11 {
                     let h = hash_clip(&c);
                     self.last_clip_hash = h;
                     self.suppress_clip_hash = Some((h, now + 2200));
+                    // Never echo our own clipboard write back to peers.
+                    self.suppress_all_clip_until = now + 1500;
                     match c {
                         ClipboardContent::Text(txt) => {
                             std::thread::spawn(move || {
@@ -1452,6 +1458,7 @@ mod linux_x11 {
                     clip_seq: 1,
                     last_clip_hash: 0,
                     suppress_clip_hash: None,
+                    suppress_all_clip_until: 0,
                     clip_dirty: true,
                 };
                 rt.refresh_snapshot(Some(&format!(

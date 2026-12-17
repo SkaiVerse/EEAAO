@@ -3,7 +3,9 @@ pub mod clipfiles;
 use eeaao_ble_win::BleHidHandle;
 #[cfg(target_os = "windows")]
 use eeaao_core::ClipboardContent;
-use eeaao_core::{applog, AppSettings, DeviceOs, DeviceRole};
+#[cfg(target_os = "windows")]
+use eeaao_core::applog;
+use eeaao_core::{AppSettings, DeviceOs, DeviceRole};
 use eeaao_net::lan::{LanInboundEvent, LanServiceHandle};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -208,6 +210,11 @@ mod win_input {
         cached_win_clip: String,
         clip_sync_seq: u64,
         suppress_clip_hash: Option<(u64, u64)>,
+        // Window during which any clipboard change is assumed to be our own
+        // write (from a LAN peer / web hub) and must not be re-broadcast.
+        suppress_all_clip_until: u64,
+        // Last content hash we broadcast, to avoid duplicate echoes.
+        last_outbound_clip: Option<(u64, u64)>,
 
         // Inbound LAN target injection state (when Linux/another PC controls this Windows PC)
         controlled_by_peer: Option<String>,
@@ -601,6 +608,7 @@ mod win_input {
 
         fn refresh_win_clipboard_cache(&mut self, mark_fresh_for_ipad: bool) -> bool {
             let now = self.now_ms();
+            let suppress_all = now <= self.suppress_all_clip_until;
             let suppress = self
                 .suppress_clip_hash
                 .is_some_and(|(_, until)| now <= until);
@@ -610,11 +618,19 @@ mod win_input {
             if let Some(files) = clipfiles::read_clipboard_files() {
                 let content = ClipboardContent::Files(files);
                 let h = hash_clip(&content);
+                if suppress_all {
+                    return true;
+                }
                 if suppress && self.suppress_clip_hash.is_some_and(|(sh, _)| sh == h) {
                     return true;
                 }
-                if sync_lan {
+                if sync_lan
+                    && !self
+                        .last_outbound_clip
+                        .is_some_and(|(lh, until)| lh == h && now <= until)
+                {
                     self.clip_sync_seq += 1;
+                    self.last_outbound_clip = Some((h, now + 3_000));
                     self.lan.broadcast_clipboard(self.clip_sync_seq, content);
                 }
                 return true;
@@ -630,41 +646,61 @@ mod win_input {
                         if mark_fresh_for_ipad {
                             self.win_clip_fresh_for_ipad = true;
                         }
+                        if suppress_all {
+                            return true;
+                        }
                         if !(suppress && self.suppress_clip_hash.is_some_and(|(sh, _)| sh == h))
                             && sync_lan
+                            && !self
+                                .last_outbound_clip
+                                .is_some_and(|(lh, until)| lh == h && now <= until)
                         {
                             self.clip_sync_seq += 1;
+                            self.last_outbound_clip = Some((h, now + 3_000));
                             self.lan.broadcast_clipboard(self.clip_sync_seq, content);
                         }
                         return true;
                     }
                 }
-                // 3. Check image screenshots (encode PNG for LAN PCs)
-                if sync_lan {
-                    if let Ok(img) = cb.get_image() {
-                        let w = img.width as u32;
-                        let h_px = img.height as u32;
-                        let rgba = img.bytes.into_owned();
-                        let lan = Arc::clone(&self.lan);
-                        self.clip_sync_seq += 1;
-                        let seq = self.clip_sync_seq;
-                        let sup = self.suppress_clip_hash.map(|(sh, _)| sh);
-                        std::thread::spawn(move || {
+            }
+
+            // 3. Images: the (potentially large) clipboard read + PNG encode is
+            //    done on a worker thread so the low-level hook thread never
+            //    stalls (which previously made the mouse cursor lag).
+            if sync_lan && !suppress_all {
+                self.clip_sync_seq += 1;
+                let seq = self.clip_sync_seq;
+                let lan = Arc::clone(&self.lan);
+                let sup = self.suppress_clip_hash.map(|(sh, _)| sh);
+                std::thread::spawn(move || {
+                    if let Ok(mut cb) = arboard::Clipboard::new() {
+                        if let Ok(img) = cb.get_image() {
+                            let w = img.width as u32;
+                            let h_px = img.height as u32;
+                            let rgba = img.bytes.into_owned();
                             if let Some(ib) = image::RgbaImage::from_raw(w, h_px, rgba) {
                                 let mut out = std::io::Cursor::new(Vec::new());
                                 if ib.write_to(&mut out, image::ImageFormat::Png).is_ok() {
                                     let png = out.into_inner();
                                     let ph = hash_bytes(&png);
                                     if sup != Some(ph) {
+                                        applog::info(
+                                            "clipboard",
+                                            format!(
+                                                "broadcast image {w}x{h_px} ({} KB)",
+                                                png.len() / 1024
+                                            ),
+                                        );
                                         lan.broadcast_clipboard(seq, ClipboardContent::Png(png));
                                     }
                                 }
                             }
-                        });
-                        return true;
+                        }
                     }
-                }
+                });
+                return true;
             }
+
             false
         }
 
@@ -1366,6 +1402,9 @@ mod win_input {
                 LanInboundKind::Clipboard(content) => {
                     let h = hash_clip(&content);
                     self.suppress_clip_hash = Some((h, now + 2200));
+                    // Treat the next short window as "our own write" so the
+                    // re-encoded image/text is never echoed back to peers.
+                    self.suppress_all_clip_until = now + 1500;
                     match content {
                         ClipboardContent::Text(text) => {
                             self.cached_win_clip = text.clone();
@@ -1732,9 +1771,12 @@ mod win_input {
             // Monitor Windows clipboard changes whether local or switching (text/image/files)
             let seq = unsafe { GetClipboardSequenceNumber() };
             if seq != 0 && seq != self.last_clip_seq {
-                if self.refresh_win_clipboard_cache(self.last_clip_seq != 0) {
-                    self.last_clip_seq = seq;
-                }
+                let first = self.last_clip_seq == 0;
+                self.refresh_win_clipboard_cache(first);
+                // Always advance, even for content we do not handle, so an
+                // unsupported clipboard item (e.g. a copied folder) can never
+                // make us re-open the clipboard every single timer tick.
+                self.last_clip_seq = seq;
             }
 
             if self.is_remote() {
@@ -2091,6 +2133,8 @@ mod win_input {
             cached_win_clip: initial_clip,
             clip_sync_seq: 1,
             suppress_clip_hash: None,
+            suppress_all_clip_until: 0,
+            last_outbound_clip: None,
             controlled_by_peer: None,
             controlled_peer_name: None,
             injected_mods: 0,
