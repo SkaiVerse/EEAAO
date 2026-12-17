@@ -1,7 +1,15 @@
 use crate::keymap::LayoutMode;
 use crate::topology::ScreenTopology;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+/// A random, per-install 6-digit PIN. Never a fixed constant: a constant
+/// default in a public repository would be guessable by anyone.
+pub fn generate_random_pin() -> String {
+    let n: u32 = rand::thread_rng().gen_range(0..1_000_000);
+    format!("{n:06}")
+}
 
 /// Bitmask: 1=Alt, 2=Ctrl, 4=Shift, 8=Win
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,7 +234,7 @@ impl Default for AppSettings {
             scroll_speed: 1.0,
             web_port: 8765,
             lan_port: 24810,
-            pin: "4829".into(),
+            pin: generate_random_pin(),
             share_folder: downloads,
             topology: ScreenTopology::default(),
             shortcuts: ShortcutConfig::default(),

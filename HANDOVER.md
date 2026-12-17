@@ -4,8 +4,8 @@
 **Current Version:** `v0.4.4` (`LAN_PROTOCOL_VERSION = 2`, `CURRENT_CONFIG_VERSION = 3`)  
 **Snapshot Date:** `2026-12-17`  
 **Related Docs:**
-- Architecture & Milestone Plan: [implementation_plan.md](file:///C:/Users/MSI/.gemini/antigravity/brain/b99d604c-90be-4f71-82e9-660fbda0c9fa/implementation_plan.md)
-- Latest Release Notes & User Steps: [walkthrough.md](file:///C:/Users/MSI/.gemini/antigravity/brain/b99d604c-90be-4f71-82e9-660fbda0c9fa/walkthrough.md)
+- Architecture & Milestone Plan: [implementation_plan.md](file:///<redacted>/.gemini/antigravity/brain/b99d604c-90be-4f71-82e9-660fbda0c9fa/implementation_plan.md)
+- Latest Release Notes & User Steps: [walkthrough.md](file:///<redacted>/.gemini/antigravity/brain/b99d604c-90be-4f71-82e9-660fbda0c9fa/walkthrough.md)
 
 ---
 
@@ -14,7 +14,7 @@
 **EEAAO** is a unified Rust desktop application replacing three separate utilities with a single tray/GUI app:
 1. **iPadOS Control over Bluetooth LE HID (`0x1812`)** from Windows (and relayed from Linux through Windows): keyboard, relative mouse + horizontal AC Pan scroll, consumer media/volume controls (`0x0C`), and Windows clipboard Type-Paste (`Ctrl+Shift+V` / Smart Auto-Paste). Requires no companion app on the iPad.
 2. **Encrypted Multi-PC LAN KVM (`TCP 24810` + `UDP 24811` discovery):** Low-latency cursor, keyboard, scroll, volume/media, bidirectional automatic clipboard sync (text, PNG images, and explorer/file-manager `Ctrl+C` -> `Ctrl+V` file transfers), and 2D wrap-around screen edge looping across Windows and Linux Mint (X11).
-3. **PIN-Protected Wi-Fi Web & Shortcut Hub (`HTTP 8765`):** Embedded HTML5/JS web UI + QR code + `/api/raw` Apple Shortcuts endpoint + `/api/files/*` file sharing server backed by `C:\Users\MSI\Downloads\EEAAO` (or `$HOME/Downloads/EEAAO`).
+3. **PIN-Protected Wi-Fi Web & Shortcut Hub (`HTTP 8765`):** Embedded HTML5/JS web UI + QR code + `/api/raw` Apple Shortcuts endpoint + `/api/files/*` file sharing server backed by `%USERPROFILE%\Downloads\EEAAO` (or `$HOME/Downloads/EEAAO`).
 
 Legacy sibling folders in `D:\Softwares\Inputleap\` (`Sorien`, `Sorin-Custom`, `barrier`, `DeskFlow`, `inputleap`) were kept untouched. Note that the IDE workspace was originally opened at `D:\Softwares\Inputleap\Sorien`, while all EEAAO code and builds live in `D:\Softwares\Inputleap\EEAAO`.
 
@@ -47,8 +47,8 @@ Workspace manifest: [Cargo.toml](file:///D:/Softwares/Inputleap/EEAAO/Cargo.toml
 
 ### Built / Packaged Artifacts on Disk
 - **Windows release executable:** [EEAAO.exe](file:///D:/Softwares/Inputleap/EEAAO/EEAAO.exe) (`17,254,912` bytes, `05-Dec-26`)
-- **Linux source/installer archive:** [EEAAO-Linux-v0.4.4.zip](file:///C:/Users/MSI/Downloads/EEAAO/EEAAO-Linux-v0.4.4.zip) (`187,286` bytes, `05-Dec-26`) — bundles `Cargo.toml`, `Cargo.lock`, `build-linux.sh`, `assets/`, and `crates/` without `target/`.
-- Note: `C:\Users\MSI\Downloads\EEAAO\` is also `share_folder` and currently holds unrelated user files (`Veritas Icon.png`, `Veritas-unsigned V1.ipa`, `Mislinious/`). Do not delete the folder wholesale when clean-packaging zips; only filter `EEAAO-Linux*.zip`.
+- **Linux source/installer archive:** [EEAAO-Linux-v0.4.4.zip](file:///<redacted>/Downloads/EEAAO/EEAAO-Linux-v0.4.4.zip) (`187,286` bytes, `05-Dec-26`) — bundles `Cargo.toml`, `Cargo.lock`, `build-linux.sh`, `assets/`, and `crates/` without `target/`.
+- Note: `%USERPROFILE%\Downloads\EEAAO\` is also `share_folder` and currently holds unrelated user files (`Veritas Icon.png`, `Veritas-unsigned V1.ipa`, `Mislinious/`). Do not delete the folder wholesale when clean-packaging zips; only filter `EEAAO-Linux*.zip`.
 
 ---
 
@@ -112,22 +112,22 @@ Workspace manifest: [Cargo.toml](file:///D:/Softwares/Inputleap/EEAAO/Cargo.toml
 | `cargo check --workspace --target x86_64-unknown-linux-gnu --tests` | **Passed** | `16.09s`, `0` errors, `0` warnings |
 | `cargo test --workspace` | **Passed (`23 passed, 0 failed, 0 ignored`)** | `13` `eeaao_core`, `3` `eeaao_input_linux`, `1` `eeaao_input_win`, `6` `eeaao_net` (`x25519_pin_handshake_and_file_copy_roundtrip`, `client_inbound_binds_server_tile_by_os`, `parses_linux_fib_trie_local_ips`, `strict_ip_filter_rejects_unselected_interface_and_server`, Web Hub upload/download/sanitize tests) |
 | Release binary `EEAAO.exe` | **Present on disk** | `17,254,912` bytes, built from `v0.4.4` on `05-Dec-26` (code unchanged since then) |
-| Linux package `EEAAO-Linux-v0.4.4.zip` | **Present on disk** | `187,286` bytes in `C:\Users\MSI\Downloads\EEAAO\` |
+| Linux package `EEAAO-Linux-v0.4.4.zip` | **Present on disk** | `187,286` bytes in `%USERPROFILE%\Downloads\EEAAO\` |
 
-*(Prior `v0.4.4` live tests on `05-Dec-26` also verified `--background` startup, wake listener on `41901`, `10.0.0.1:24810` `HandshakeInit` JSON response, and `8765` Web Hub listener. Runtime X11/autostart execution on the target Linux Mint laptop and hardware iPad BLE latency must still be validated physically by the user on both machines.)*
+*(Prior `v0.4.4` live tests on `05-Dec-26` also verified `--background` startup, wake listener on `41901`, `10.0.0.x:24810` `HandshakeInit` JSON response, and `8765` Web Hub listener. Runtime X11/autostart execution on the target Linux Mint laptop and hardware iPad BLE latency must still be validated physically by the user on both machines.)*
 
 ---
 
 ## 5. Live Machine State Snapshot (`2026-12-17`)
 
 Inspected directly on the Windows development/host machine:
-- **Network Adapters:** `Ethernet` = `10.0.0.1/24`; `Wi-Fi` = `192.168.29.206/24`.
+- **Network Adapters:** `Ethernet` = `10.0.0.x/24`; `Wi-Fi` = `192.168.x.x/24`.
 - **Windows Config (`%LOCALAPPDATA%\EEAAO\settings.json`):**
-  - `role`: `"Server"`, `pin`: `"4829"`, `lan_port`: `24810`, `web_port`: `8765`, `auto_start`: `true`, `preferred_local_ip`: `""` (Auto).
+  - `role`: `"Server"`, `pin`: `"<redacted>"`, `lan_port`: `24810`, `web_port`: `8765`, `auto_start`: `true`, `preferred_local_ip`: `""` (Auto).
   - 3-device row loop (`loop_edges: true`):
     - `(col 0, row 0)`: `windows` (`Windows PC (Hub)`, `1920x1080`, `LocalHost`)
     - `(col 1, row 0)`: `ipad` (`iPad`, `1210x834`, `BluetoothHid`)
-    - `(col 2, row 0)`: `linux` (`Linux Mint (Hub)`, `1366x768`, `LanPeer` `10.0.0.2:24810`)
+    - `(col 2, row 0)`: `linux` (`Linux Mint (Hub)`, `1366x768`, `LanPeer` `10.0.0.y:24810`)
 - **Windows Startup (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run`):**
   - `EEAAO`: `"D:\Softwares\Inputleap\EEAAO\EEAAO.exe" --background`
   - Legacy `Sorin` entry is no longer present in `Run`.
@@ -147,8 +147,8 @@ cargo build --release --bin EEAAO
 Stop-Process -Name EEAAO -Force -ErrorAction SilentlyContinue
 Copy-Item "target\release\EEAAO.exe" "EEAAO.exe" -Force
 
-# Update EEAAO-Linux-vX.Y.Z.zip in C:\Users\MSI\Downloads\EEAAO
-Get-ChildItem "C:\Users\MSI\Downloads\EEAAO\EEAAO-Linux*.zip" -ErrorAction SilentlyContinue | Remove-Item -Force
+# Update EEAAO-Linux-vX.Y.Z.zip in %USERPROFILE%\Downloads\EEAAO
+Get-ChildItem "%USERPROFILE%\Downloads\EEAAO\EEAAO-Linux*.zip" -ErrorAction SilentlyContinue | Remove-Item -Force
 $stage = Join-Path $env:TEMP ("eeaao_pkg_" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 Copy-Item "Cargo.toml", "Cargo.lock", "build-linux.sh" $stage
@@ -156,7 +156,7 @@ Copy-Item "assets" (Join-Path $stage "assets") -Recurse
 Copy-Item "crates" (Join-Path $stage "crates") -Recurse
 Get-ChildItem $stage -Recurse -Directory -Filter "target" -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, "C:\Users\MSI\Downloads\EEAAO\EEAAO-Linux-v0.4.4.zip", [System.IO.Compression.CompressionLevel]::Optimal, $false)
+[System.IO.Compression.ZipFile]::CreateFromDirectory($stage, "%USERPROFILE%\Downloads\EEAAO\EEAAO-Linux-v0.4.4.zip", [System.IO.Compression.CompressionLevel]::Optimal, $false)
 Remove-Item $stage -Recurse -Force
 ```
 
@@ -183,6 +183,6 @@ bash build-linux.sh
    - **`preferred_local_ip` Selection Caveat:** `EeaaoApp` passes `settings.preferred_local_ip` dynamically, and `lan.rs` filters sessions accordingly; however, `TcpListener` still binds `0.0.0.0:24810` globally (relying on `is_connection_allowed` post-accept) rather than re-binding only the selected NIC IP.
    - **`clip_drop` Cleanup:** Transferred PC <-> PC files stay under `clip_drop/t_<transfer_id>/` indefinitely until manually cleaned or reboot cache purge; no automatic TTL pruning runs yet.
    - **Git Tracking Missing:** Initializing a Git repo inside `D:\Softwares\Inputleap\EEAAO` (excluding `target/` and `EEAAO.exe`) is recommended before major Milestone 3 refactors.
-3. **Planned Milestone 3 Work (Not Implemented Yet — see [implementation_plan.md](file:///C:/Users/MSI/.gemini/antigravity/brain/b99d604c-90be-4f71-82e9-660fbda0c9fa/implementation_plan.md)):**
+3. **Planned Milestone 3 Work (Not Implemented Yet — see [implementation_plan.md](file:///<redacted>/.gemini/antigravity/brain/b99d604c-90be-4f71-82e9-660fbda0c9fa/implementation_plan.md)):**
    - **`crates/ble-linux`:** Direct BlueZ D-Bus GATT HID peripheral on Linux so `Linux <-> iPad` works independently when Windows is turned off (also supports custom BLE name `"EEAAO"` natively on Linux BlueZ).
    - **`crates/input-mac`:** CoreGraphics `CGEvent` + `NSPasteboard` backend for macOS nodes.
