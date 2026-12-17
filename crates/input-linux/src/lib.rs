@@ -335,6 +335,7 @@ mod linux_x11 {
         local_edge: Option<ScreenEdge>,
         local_edge_guard: SustainedEdgeGuard,
         last_edge_switch_ms: u64,
+        local_exit: Option<(ScreenEdge, f32)>,
 
         // Target mode state (when Windows / another PC controls Linux)
         controlled_by_peer: Option<String>,
@@ -449,7 +450,28 @@ mod linux_x11 {
             }
         }
 
+        fn local_edge_point(&self, edge: ScreenEdge, pos: f32) -> (i16, i16) {
+            let w = (self.screen_w as f32).max(1.0);
+            let h = (self.screen_h as f32).max(1.0);
+            let p = pos.clamp(0.0, 1.0);
+            match edge {
+                ScreenEdge::Left => (0, (p * (h - 1.0)) as i16),
+                ScreenEdge::Right => ((w - 1.0).max(0.0) as i16, (p * (h - 1.0)) as i16),
+                ScreenEdge::Top => ((p * (w - 1.0)) as i16, 0),
+                ScreenEdge::Bottom => ((p * (w - 1.0)) as i16, (h - 1.0).max(0.0) as i16),
+            }
+        }
+
         fn switch_to(&mut self, target_id: &str, from_edge: Option<ScreenEdge>) {
+            self.switch_to_with_pos(target_id, from_edge, None);
+        }
+
+        fn switch_to_with_pos(
+            &mut self,
+            target_id: &str,
+            from_edge: Option<ScreenEdge>,
+            from_pos: Option<f32>,
+        ) {
             let (role, target, edge_mask) = {
                 let s = self.settings.lock().unwrap();
                 let tgt = s.topology.find(target_id).cloned();
@@ -466,7 +488,8 @@ mod linux_x11 {
             let Some(target) = target else { return };
 
             if matches!(target.transport, DeviceTransport::LocalHost) {
-                self.return_local("Returned to Linux Mint");
+                let entry = from_edge.map(|e| (e.opposite(), from_pos));
+                self.return_local_with_entry("Returned to Linux Mint", entry);
                 return;
             }
             let mut next_relay: Option<String> = None;
@@ -493,11 +516,21 @@ mod linux_x11 {
                 DeviceTransport::LocalHost => {}
             }
 
-            if self.is_remote() {
+            let was_local = !self.is_remote();
+            if !was_local {
                 self.send_out_packet(LanPacket::Leave);
             }
 
-            let pos_norm = self.normalized_cursor_along_edge(from_edge);
+            let pos_norm = if was_local {
+                self.normalized_cursor_along_edge(from_edge)
+            } else {
+                from_pos.unwrap_or_else(|| self.normalized_cursor_along_edge(from_edge))
+            };
+            if was_local {
+                if let Some(edge) = from_edge {
+                    self.local_exit = Some((edge, pos_norm));
+                }
+            }
             self.esc_counter.reset();
             self.local_edge = None;
             self.local_edge_guard.reset();
@@ -526,7 +559,19 @@ mod linux_x11 {
         }
 
         fn return_local(&mut self, reason: &str) {
+            self.return_local_with_entry(reason, None);
+        }
+
+        fn return_local_with_entry(
+            &mut self,
+            reason: &str,
+            entry: Option<(ScreenEdge, Option<f32>)>,
+        ) {
             if !self.is_remote() {
+                if self.cursor_hidden {
+                    let _ = xfixes::show_cursor(&self.conn, self.root);
+                    self.cursor_hidden = false;
+                }
                 return;
             }
             self.send_out_packet(LanPacket::Leave);
@@ -541,6 +586,20 @@ mod linux_x11 {
             self.local_edge = None;
             self.local_edge_guard.reset();
             self.last_edge_switch_ms = self.now_ms();
+
+            // Re-enter from the edge/point where control was handed back,
+            // falling back to where this PC was last left.
+            let restored = entry
+                .map(|(e, p)| (e, p.unwrap_or(0.5)))
+                .or_else(|| self.local_exit.take());
+            self.local_exit = None;
+            if let Some((e, p)) = restored {
+                let (px, py) = self.local_edge_point(e, p);
+                let _ = self
+                    .conn
+                    .warp_pointer(x11rb::NONE, self.root, 0, 0, 0, 0, px, py);
+                let _ = self.conn.flush();
+            }
             self.refresh_snapshot(Some(reason));
         }
 
@@ -937,9 +996,22 @@ mod linux_x11 {
                                 if self.guest_edge_guard.observe_threshold(
                                     edge, sdx, sdy, now, true, ms, dist,
                                 ) {
+                                    let max_x = (self.screen_w as f32 - 1.0).max(1.0);
+                                    let max_y = (self.screen_h as f32 - 1.0).max(1.0);
+                                    let pos_norm = match edge {
+                                        ScreenEdge::Left | ScreenEdge::Right => {
+                                            (self.guest_y as f32 / max_y).clamp(0.0, 1.0)
+                                        }
+                                        ScreenEdge::Top | ScreenEdge::Bottom => {
+                                            (self.guest_x as f32 / max_x).clamp(0.0, 1.0)
+                                        }
+                                    };
                                     let _ = self.lan.send_to_device(
                                         ctrl_id,
-                                        LanPacket::EdgeReturn { edge },
+                                        LanPacket::EdgeReturn {
+                                            edge,
+                                            pos_norm: Some(pos_norm),
+                                        },
                                     );
                                 }
                             } else {
@@ -1077,7 +1149,7 @@ mod linux_x11 {
                         }
                     }
                 }
-                LanInboundKind::EdgeReturn { edge } => {
+                LanInboundKind::EdgeReturn { edge, pos_norm } => {
                     if self.is_remote() {
                         let next = {
                             let s = self.settings.lock().unwrap();
@@ -1090,7 +1162,7 @@ mod linux_x11 {
                             }
                         };
                         if let Some(nid) = next {
-                            self.switch_to(&nid, Some(edge));
+                            self.switch_to_with_pos(&nid, Some(edge), pos_norm);
                         }
                     }
                 }
@@ -1446,6 +1518,7 @@ mod linux_x11 {
                     local_edge: None,
                     local_edge_guard: SustainedEdgeGuard::default(),
                     last_edge_switch_ms: 0,
+                    local_exit: None,
                     controlled_by_peer: None,
                     controlled_peer_name: None,
                     injected_mods: 0,

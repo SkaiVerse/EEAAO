@@ -156,7 +156,7 @@ mod win_input {
     use windows::Win32::UI::WindowsAndMessaging::{
         CallNextHookEx, ClipCursor, CreateWindowExW, DefWindowProcW, DestroyWindow,
         DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer, RegisterClassW,
-        SetCursorPos, SetTimer, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, HHOOK,
+        SetCursorPos, SetTimer, SetWindowsHookExW, ShowCursor, TranslateMessage, UnhookWindowsHookEx, HHOOK,
         KBDLLHOOKSTRUCT, LLKHF_EXTENDED, LLKHF_INJECTED, LLMHF_INJECTED, MSLLHOOKSTRUCT, MSG,
         SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
         WH_KEYBOARD_LL, WH_MOUSE_LL, WM_INPUT, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_LBUTTONUP,
@@ -189,6 +189,9 @@ mod win_input {
         accum_wheel: i32,
         accum_pan: i32,
         park_pos: POINT,
+        cursor_hidden: bool,
+        cursor_hide_calls: u32,
+        local_exit: Option<(ScreenEdge, f32)>,
 
         esc_counter: EscapeCounter,
         virtual_cursor: VirtualScreenCursor,
@@ -394,7 +397,84 @@ mod win_input {
             }
         }
 
+        /// Hides the Windows cursor while a remote device is controlled.
+        fn hide_local_cursor(&mut self) {
+            if self.cursor_hidden {
+                return;
+            }
+            let mut calls = 0u32;
+            // The display counter can be positive from other apps; decrement
+            // until the cursor is actually hidden (bounded to stay safe).
+            loop {
+                let ret = unsafe { ShowCursor(false) };
+                calls += 1;
+                if ret < 0 || calls >= 16 {
+                    break;
+                }
+            }
+            self.cursor_hide_calls = calls;
+            self.cursor_hidden = true;
+        }
+
+        /// Restores the cursor, balancing exactly the number of hides we issued.
+        fn show_local_cursor(&mut self) {
+            if !self.cursor_hidden {
+                return;
+            }
+            for _ in 0..self.cursor_hide_calls {
+                unsafe {
+                    ShowCursor(true);
+                }
+            }
+            self.cursor_hide_calls = 0;
+            self.cursor_hidden = false;
+        }
+
+        /// Virtual-desktop point on `edge` at normalized position `pos` (0..1).
+        fn local_edge_point(edge: ScreenEdge, pos: f32) -> Option<POINT> {
+            let (min_x, min_y, max_x, max_y) = desktop_bounds()?;
+            let p = pos.clamp(0.0, 1.0);
+            let x = min_x + (((max_x - min_x - 1).max(0) as f32) * p) as i32;
+            let y = min_y + (((max_y - min_y - 1).max(0) as f32) * p) as i32;
+            Some(match edge {
+                ScreenEdge::Left => POINT { x: min_x, y },
+                ScreenEdge::Right => POINT { x: (max_x - 1).max(min_x), y },
+                ScreenEdge::Top => POINT { x, y: min_y },
+                ScreenEdge::Bottom => POINT { x, y: (max_y - 1).max(min_y) },
+            })
+        }
+
+        /// Parks the (hidden) cursor on an edge and clips it there so it cannot
+        /// drift or sit visibly in the middle of the desktop.
+        fn park_local_cursor(&mut self, edge: Option<ScreenEdge>, pos: f32) {
+            let pt = edge
+                .and_then(|e| Self::local_edge_point(e, pos))
+                .or_else(primary_monitor_center);
+            if let Some(pt) = pt {
+                self.park_pos = pt;
+                unsafe {
+                    let _ = SetCursorPos(pt.x, pt.y);
+                    let clip = RECT {
+                        left: pt.x,
+                        top: pt.y,
+                        right: pt.x + 1,
+                        bottom: pt.y + 1,
+                    };
+                    let _ = ClipCursor(Some(&clip));
+                }
+            }
+        }
+
         fn switch_to(&mut self, target_id: &str, from_edge: Option<ScreenEdge>) {
+            self.switch_to_with_pos(target_id, from_edge, None);
+        }
+
+        fn switch_to_with_pos(
+            &mut self,
+            target_id: &str,
+            from_edge: Option<ScreenEdge>,
+            from_pos: Option<f32>,
+        ) {
             let (role, target, edge_mask) = {
                 let s = self.settings.lock().unwrap();
                 let tgt = s.topology.find(target_id).cloned();
@@ -413,7 +493,8 @@ mod win_input {
             };
 
             if matches!(target.transport, DeviceTransport::LocalHost) {
-                self.return_local("Switched back to Windows");
+                let entry = from_edge.map(|e| (e.opposite(), from_pos));
+                self.return_local_with_entry("Switched back to Windows", entry);
                 return;
             }
 
@@ -458,7 +539,17 @@ mod win_input {
                 self.quarantined_keys.insert(k, ());
             }
 
-            let pos_norm = self.normalized_cursor_along_edge(from_edge);
+            let was_local = !self.is_remote();
+            let pos_norm = if was_local {
+                self.normalized_cursor_along_edge(from_edge)
+            } else {
+                from_pos.unwrap_or_else(|| self.normalized_cursor_along_edge(from_edge))
+            };
+            if was_local {
+                if let Some(edge) = from_edge {
+                    self.local_exit = Some((edge, pos_norm));
+                }
+            }
             self.active_id = target.id.clone();
             self.active_os = target.os;
             self.active_transport = target.transport.clone();
@@ -494,24 +585,27 @@ mod win_input {
                 );
             }
 
-            if let Some(center) = primary_monitor_center() {
-                self.park_pos = center;
-                unsafe {
-                    let _ = SetCursorPos(center.x, center.y);
-                    let clip = RECT {
-                        left: center.x,
-                        top: center.y,
-                        right: center.x + 1,
-                        bottom: center.y + 1,
-                    };
-                    let _ = ClipCursor(Some(&clip));
-                }
+            // Hide the local pointer and park it on the exit edge so it never
+            // stays visibly stuck in the middle of the desktop while the user
+            // is driving another device.
+            self.hide_local_cursor();
+            if was_local {
+                self.park_local_cursor(from_edge, pos_norm);
             }
             self.refresh_snapshot(Some(&format!("Controlling {}", target.name)));
         }
 
         fn return_local(&mut self, reason: &str) {
+            self.return_local_with_entry(reason, None);
+        }
+
+        fn return_local_with_entry(
+            &mut self,
+            reason: &str,
+            entry: Option<(ScreenEdge, Option<f32>)>,
+        ) {
             if !self.is_remote() {
+                self.show_local_cursor();
                 return;
             }
             self.release_remote_target();
@@ -534,8 +628,24 @@ mod win_input {
             self.active_transport = DeviceTransport::LocalHost;
             self.virtual_cursor.reset_for_entry(None);
 
+            self.show_local_cursor();
             unsafe {
                 let _ = ClipCursor(None);
+            }
+
+            // Re-enter from the edge/point where control was handed back,
+            // falling back to where this PC was last left.
+            let restored = entry
+                .map(|(e, p)| (e, p.unwrap_or(0.5)))
+                .or_else(|| self.local_exit.take());
+            self.local_exit = None;
+            if let Some((e, p)) = restored {
+                if let Some(pt) = Self::local_edge_point(e, p) {
+                    self.park_pos = pt;
+                    unsafe {
+                        let _ = SetCursorPos(pt.x, pt.y);
+                    }
+                }
             }
             self.refresh_snapshot(Some(reason));
         }
@@ -1126,7 +1236,20 @@ mod win_input {
                         if self.remote_edge_guard.observe_threshold(
                             edge, sdx, sdy, now, armed, rem_ms, rem_dist,
                         ) {
-                            self.switch_to(&next_id, Some(edge));
+                            let pos = match edge {
+                                ScreenEdge::Left | ScreenEdge::Right => {
+                                    (self.virtual_cursor.y
+                                        / self.virtual_cursor.height.max(1.0))
+                                        as f32
+                                }
+                                ScreenEdge::Top | ScreenEdge::Bottom => {
+                                    (self.virtual_cursor.x
+                                        / self.virtual_cursor.width.max(1.0))
+                                        as f32
+                                }
+                            }
+                            .clamp(0.0, 1.0);
+                            self.switch_to_with_pos(&next_id, Some(edge), Some(pos));
                         }
                     } else {
                         self.remote_edge_guard.reset();
@@ -1359,9 +1482,13 @@ mod win_input {
                                     ms,
                                     dist,
                                 ) {
+                                    let pos_norm = self.normalized_cursor_along_edge(Some(edge));
                                     let _ = self.lan.send_to_device(
                                         ctrl_id,
-                                        LanPacket::EdgeReturn { edge },
+                                        LanPacket::EdgeReturn {
+                                            edge,
+                                            pos_norm: Some(pos_norm),
+                                        },
                                     );
                                 }
                             } else {
@@ -1443,7 +1570,7 @@ mod win_input {
                         }
                     }
                 }
-                LanInboundKind::EdgeReturn { edge } => {
+                LanInboundKind::EdgeReturn { edge, pos_norm } => {
                     if self.is_remote_lan() {
                         let next_id = {
                             let s = self.settings.lock().unwrap();
@@ -1456,7 +1583,7 @@ mod win_input {
                             }
                         };
                         if let Some(nid) = next_id {
-                            self.switch_to(&nid, Some(edge));
+                            self.switch_to_with_pos(&nid, Some(edge), pos_norm);
                         }
                     }
                 }
@@ -1527,9 +1654,25 @@ mod win_input {
                                         rem_ms,
                                         rem_dist,
                                     ) {
+                                        let pos_norm = match edge {
+                                            ScreenEdge::Left | ScreenEdge::Right => {
+                                                (self.relay_ble_cursor.y
+                                                    / self.relay_ble_cursor.height.max(1.0))
+                                                    as f32
+                                            }
+                                            ScreenEdge::Top | ScreenEdge::Bottom => {
+                                                (self.relay_ble_cursor.x
+                                                    / self.relay_ble_cursor.width.max(1.0))
+                                                    as f32
+                                            }
+                                        }
+                                        .clamp(0.0, 1.0);
                                         let _ = self.lan.send_to_device(
                                             &ev.peer_id,
-                                            LanPacket::EdgeReturn { edge },
+                                            LanPacket::EdgeReturn {
+                                                edge,
+                                                pos_norm: Some(pos_norm),
+                                            },
                                         );
                                     }
                                 } else {
@@ -1753,6 +1896,10 @@ mod win_input {
                             InputCommand::TypeClipboard => self.type_clipboard_to_remote(),
                             InputCommand::Shutdown => {
                                 self.return_local("Shutting down");
+                                self.show_local_cursor();
+                                unsafe {
+                                    let _ = ClipCursor(None);
+                                }
                                 self.stop.store(true, Ordering::SeqCst);
                                 return;
                             }
@@ -2117,6 +2264,9 @@ mod win_input {
             accum_wheel: 0,
             accum_pan: 0,
             park_pos: POINT { x: 960, y: 540 },
+            cursor_hidden: false,
+            cursor_hide_calls: 0,
+            local_exit: None,
             esc_counter: EscapeCounter::default(),
             virtual_cursor: VirtualScreenCursor::default(),
             remote_edge_guard: SustainedEdgeGuard::default(),
@@ -2224,6 +2374,7 @@ mod win_input {
                     DispatchMessageW(&msg);
                 }
 
+                with_runtime(|r| r.show_local_cursor());
                 let _ = ClipCursor(None);
                 let _ = KillTimer(Some(hwnd), TIMER_ID);
                 if let Some(h) = khook {

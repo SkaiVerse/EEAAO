@@ -107,6 +107,7 @@ pub enum LanInboundKind {
     Clipboard(ClipboardContent),
     EdgeReturn {
         edge: ScreenEdge,
+        pos_norm: Option<f32>,
     },
     RelayToTarget {
         target_id: String,
@@ -880,7 +881,9 @@ async fn run_encrypted_session(
                     continue;
                 }
             }
-            LanPacket::EdgeReturn { edge } => LanInboundKind::EdgeReturn { edge },
+            LanPacket::EdgeReturn { edge, pos_norm } => {
+                LanInboundKind::EdgeReturn { edge, pos_norm }
+            }
             LanPacket::ActiveEdges(mask) => LanInboundKind::ActiveEdges(mask),
             LanPacket::RelayToTarget { target_id, inner } => {
                 LanInboundKind::RelayToTarget { target_id, inner }

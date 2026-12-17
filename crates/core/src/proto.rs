@@ -95,6 +95,11 @@ pub enum LanPacket {
     /// Sent by an active target if its cursor crosses an edge while controlled over LAN.
     EdgeReturn {
         edge: ScreenEdge,
+        /// Optional normalized position along the exited edge (0..1). Lets the
+        /// controlling PC re-enter from the matching point instead of the middle
+        /// of the screen. Older peers omit it (`None`).
+        #[serde(default)]
+        pos_norm: Option<f32>,
     },
     /// Relays input or enter/leave control to a secondary target (e.g., iPad connected to Windows via BLE)
     RelayToTarget {

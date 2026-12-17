@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "eeaao-app"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "arboard",
  "eeaao-ble-win",
@@ -959,7 +959,7 @@ dependencies = [
 
 [[package]]
 name = "eeaao-ble-win"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "eeaao-core",
  "tokio",
@@ -968,7 +968,7 @@ dependencies = [
 
 [[package]]
 name = "eeaao-core"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "serde",
  "serde_json",
@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "eeaao-input-linux"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "arboard",
  "eeaao-core",
@@ -988,7 +988,7 @@ dependencies = [
 
 [[package]]
 name = "eeaao-input-win"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "arboard",
  "eeaao-ble-win",
@@ -1001,7 +1001,7 @@ dependencies = [
 
 [[package]]
 name = "eeaao-net"
-version = "0.4.4"
+version = "0.4.5"
 dependencies = [
  "arboard",
  "chacha20poly1305",

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "=== EEAAO v0.4.4 Installer for Linux Mint ==="
+echo "=== EEAAO v0.4.5 Installer for Linux Mint ==="
 if ! command -v cargo >/dev/null 2>&1; then
   echo "[1/3] Installing Rust toolchain (one-time setup)..."
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
