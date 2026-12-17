@@ -16,6 +16,7 @@ eeaao-net = { path = "../net" }
 eframe.workspace = true
 image.workspace = true
 qrcode.workspace = true
+rfd.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

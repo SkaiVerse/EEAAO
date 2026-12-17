@@ -21,6 +21,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "net", "
 arboard = "3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 qrcode = "0.15"
+rfd = { version = "0.15", default-features = false, features = ["xdg-portal", "tokio"] }
 eframe = "0.37"
 tray-icon = { version = "0.27", default-features = false, features = ["ksni"] }
 winresource = "0.1.34"

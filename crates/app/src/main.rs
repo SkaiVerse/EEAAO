@@ -186,6 +186,7 @@ enum Tab {
     Control,
     Keyboard,
     Files,
+    Diagnostics,
     Help,
 }
 
@@ -222,6 +223,8 @@ struct EeaaoApp {
     local_ifaces: Vec<LocalInterface>,
     last_net_refresh: std::time::Instant,
     legacy_sorin_run: Option<String>,
+    share_folder_edit: String,
+    share_folder_error: Option<String>,
     allow_exit: Arc<AtomicBool>,
     has_tray: bool,
     _tray: TrayHolders,
@@ -399,6 +402,7 @@ impl EeaaoApp {
                 .ok();
         }
 
+        let share_folder_edit = settings.share_folder.display().to_string();
         Self {
             _rt: rt,
             settings,
@@ -420,6 +424,8 @@ impl EeaaoApp {
             local_ifaces: detect_local_interfaces(),
             last_net_refresh: std::time::Instant::now(),
             legacy_sorin_run: autostart::has_legacy_sorin_run_entry(),
+            share_folder_edit,
+            share_folder_error: None,
             allow_exit,
             has_tray,
             _tray: TrayHolders { _tray: icon_res },
@@ -611,6 +617,7 @@ impl eframe::App for EeaaoApp {
                     ui.selectable_value(&mut self.tab, Tab::Control, "Control & Loop");
                     ui.selectable_value(&mut self.tab, Tab::Keyboard, "Keyboard & Volume");
                     ui.selectable_value(&mut self.tab, Tab::Files, "Clipboard & Files");
+                    ui.selectable_value(&mut self.tab, Tab::Diagnostics, "Diagnostics");
                     ui.selectable_value(&mut self.tab, Tab::Help, "Guide");
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -643,6 +650,7 @@ impl eframe::App for EeaaoApp {
                         Tab::Control => self.ui_control_tab(ui, &ble_snap, &inp_snap),
                         Tab::Keyboard => self.ui_keyboard_tab(ui, &inp_snap),
                         Tab::Files => self.ui_files_tab(ui),
+                        Tab::Diagnostics => self.ui_diagnostics_tab(ui),
                         Tab::Help => self.ui_help_tab(ui, &ble_snap),
                     }
                 }
@@ -1665,18 +1673,46 @@ impl EeaaoApp {
 
         ui.add_space(10.0);
         ui.group(|ui| {
-            let folder = self.hub.share_folder();
+            ui.label(egui::RichText::new("Shared Folder (Wi-Fi File Server)").strong());
             ui.horizontal(|ui| {
-                ui.label(egui::RichText::new("Shared Folder:").strong());
-                ui.label(folder.display().to_string());
+                let resp = ui.add(
+                    egui::TextEdit::singleline(&mut self.share_folder_edit)
+                        .desired_width(300.0)
+                        .hint_text("Pick a folder to share"),
+                );
+                let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if ui.button("Browse…").clicked() {
+                    let start = self.settings.share_folder.clone();
+                    if let Some(dir) = rfd::FileDialog::new()
+                        .set_title("Choose the EEAAO shared folder")
+                        .set_directory(&start)
+                        .pick_folder()
+                    {
+                        self.share_folder_edit = dir.display().to_string();
+                        self.apply_share_folder();
+                    }
+                }
+                if ui.button("Apply").clicked() || enter {
+                    self.apply_share_folder();
+                }
+                if ui.button("Use Default").clicked() {
+                    self.share_folder_edit =
+                        eeaao_core::config::default_share_folder().display().to_string();
+                    self.apply_share_folder();
+                }
                 if ui.button("Open Folder").clicked() {
+                    let folder = self.settings.share_folder.clone();
                     #[cfg(target_os = "windows")]
                     let _ = std::process::Command::new("explorer.exe").arg(&folder).spawn();
                     #[cfg(target_os = "linux")]
                     let _ = std::process::Command::new("xdg-open").arg(&folder).spawn();
                 }
             });
+            if let Some(err) = self.share_folder_error.clone() {
+                ui.colored_label(egui::Color32::from_rgb(220, 38, 38), err);
+            }
             ui.separator();
+            let folder = self.settings.share_folder.clone();
             let files = list_shared_files(&folder);
             if files.is_empty() {
                 ui.weak("No files in shared folder yet.");
@@ -1692,6 +1728,71 @@ impl EeaaoApp {
                 for item in recent.iter().take(6) {
                     ui.label(egui::RichText::new(&item.summary).small());
                 }
+            }
+        });
+    }
+
+    fn apply_share_folder(&mut self) {
+        let raw = self.share_folder_edit.trim().to_string();
+        if raw.is_empty() {
+            self.share_folder_error = Some("Folder path is empty.".into());
+            return;
+        }
+        let path = std::path::PathBuf::from(&raw);
+        if !path.exists() {
+            if let Err(e) = std::fs::create_dir_all(&path) {
+                self.share_folder_error = Some(format!("Cannot create folder: {e}"));
+                return;
+            }
+        }
+        if !path.is_dir() {
+            self.share_folder_error = Some("That path is not a folder.".into());
+            return;
+        }
+        self.share_folder_error = None;
+        self.settings.share_folder = path.clone();
+        self.share_folder_edit = path.display().to_string();
+        self.save_and_apply();
+        eeaao_core::applog::info("files", format!("shared folder set to {}", path.display()));
+    }
+
+    fn ui_diagnostics_tab(&self, ui: &mut egui::Ui) {
+        ui.group(|ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Anomaly Log").strong());
+                if let Some(p) = eeaao_core::applog::current_path() {
+                    ui.label(egui::RichText::new(p.display().to_string()).small().weak());
+                }
+                if ui.button("Open Log Folder").clicked() {
+                    let dir = eeaao_core::applog::default_log_dir();
+                    #[cfg(target_os = "windows")]
+                    let _ = std::process::Command::new("explorer.exe").arg(&dir).spawn();
+                    #[cfg(target_os = "linux")]
+                    let _ = std::process::Command::new("xdg-open").arg(&dir).spawn();
+                }
+            });
+            ui.label(
+                egui::RichText::new(format!(
+                    "{} entries this session. Clipboard, keyboard and switch anomalies are logged here.",
+                    eeaao_core::applog::entry_count()
+                ))
+                .small(),
+            );
+        });
+        ui.add_space(6.0);
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let entries = eeaao_core::applog::recent(400);
+            if entries.is_empty() {
+                ui.weak("No log entries yet.");
+                return;
+            }
+            for e in entries.iter().rev() {
+                let color = match e.level {
+                    "ERROR" => egui::Color32::from_rgb(220, 38, 38),
+                    "WARN" => egui::Color32::from_rgb(217, 119, 6),
+                    _ => egui::Color32::from_rgb(100, 116, 139),
+                };
+                ui.colored_label(color, egui::RichText::new(e.line()).monospace().small());
             }
         });
     }
@@ -1808,6 +1909,9 @@ fn wake_existing_instance() -> bool {
 }
 
 fn main() -> eframe::Result {
+    let log_path = eeaao_core::applog::init_default();
+    eeaao_core::applog::info("app", format!("EEAAO v{} starting", APP_VERSION));
+    eeaao_core::applog::info("app", format!("log file: {}", log_path.display()));
     if wake_existing_instance() {
         return Ok(());
     }
