@@ -2310,6 +2310,9 @@ mod win_input {
             .spawn(move || unsafe {
                 let _ = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                // Safety: if a previous run crashed while the cursor was hidden,
+                // make sure this session starts with a visible pointer.
+                ShowCursor(true);
 
                 let hmod = GetModuleHandleW(None).unwrap_or_default();
                 let class_name: Vec<u16> = "EEAAOInputSink\0".encode_utf16().collect();
