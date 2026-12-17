@@ -711,6 +711,13 @@ mod linux_x11 {
                 let was = (self.injected_mods & bit) != 0;
                 let now = (target_mods & bit) != 0;
                 if was != now {
+                    eeaao_core::applog::info(
+                        "keyboard",
+                        format!(
+                            "client Linux mod {bit:02X} {} (mods={target_mods:02X})",
+                            if now { "down" } else { "up" }
+                        ),
+                    );
                     if let Some(kc) = self.keymap.keycode_for_sym(sym) {
                         let ev_type = if now { KEY_PRESS_EVENT } else { KEY_RELEASE_EVENT };
                         let _ = xtest::fake_input(&self.conn, ev_type, kc, 0, self.root, 0, 0, 0);

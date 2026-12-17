@@ -140,7 +140,7 @@ mod win_input {
         SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
+        SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT,
         KEYEVENTF_EXTENDEDKEY,
         KEYEVENTF_KEYUP, MOUSEEVENTF_HWHEEL, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
         MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN,
@@ -939,6 +939,16 @@ mod win_input {
 
             let now = self.now_ms();
             let mods_now = self.physical_hid_mods();
+
+            if mod_bit != 0 && self.is_remote() {
+                applog::info(
+                    "keyboard",
+                    format!(
+                        "modifier vk={vk:02X} {} mods={mods_now:02X}",
+                        if key_down { "down" } else { "up" }
+                    ),
+                );
+            }
 
             if key_down {
                 let sc = { self.settings.lock().unwrap().shortcuts.clone() };
@@ -1772,45 +1782,6 @@ mod win_input {
             }
         }
 
-        /// Cross-checks the tracked modifier keys against the real OS key state.
-        /// A dropped low-level hook event can otherwise leave a "phantom" held
-        /// modifier that gets stamped onto every forwarded key, making the
-        /// remote keyboard look completely dead.
-        fn reconcile_physical_mods(&mut self) {
-            // (VK, extended) for all eight modifier keys.
-            const MODS: [(u16, bool); 8] = [
-                (0xA2, false), // VK_LCONTROL
-                (0xA3, true),  // VK_RCONTROL
-                (0xA0, false), // VK_LSHIFT
-                (0xA1, false), // VK_RSHIFT
-                (0xA4, false), // VK_LMENU
-                (0xA5, true),  // VK_RMENU
-                (0x5B, true),  // VK_LWIN
-                (0x5C, true),  // VK_RWIN
-            ];
-            for (vk, ext) in MODS {
-                let os_down = unsafe { (GetAsyncKeyState(vk as i32) as u16 & 0x8000) != 0 };
-                let id = (vk as u32) | ((ext as u32) << 16);
-                let tracked = self.physical_keys.contains_key(&id);
-                if os_down && !tracked {
-                    let bit = modifier_mask_from_vk(vk, 0, ext);
-                    if bit != 0 {
-                        self.physical_keys.insert(id, (bit, 0));
-                        applog::warn(
-                            "keyboard",
-                            format!("reconcile: modifier {vk:02X} down in OS but untracked; re-tracked"),
-                        );
-                    }
-                } else if !os_down && tracked {
-                    self.physical_keys.remove(&id);
-                    applog::warn(
-                        "keyboard",
-                        format!("reconcile: modifier {vk:02X} tracked but up in OS; cleared (stuck-modifier guard)"),
-                    );
-                }
-            }
-        }
-
         /// Injects key-up for every modifier and clears bookkeeping. Safe to
         /// call even when nothing is down; guarantees the target OS starts a
         /// session from a clean modifier state.
@@ -1846,6 +1817,13 @@ mod win_input {
                 let was = (self.injected_mods & bit) != 0;
                 let now = (target_mods & bit) != 0;
                 if was != now {
+                    applog::info(
+                        "keyboard",
+                        format!(
+                            "client Windows mod {bit:02X} {} (mods={target_mods:02X})",
+                            if now { "down" } else { "up" }
+                        ),
+                    );
                     inject_vk(vk, ext, now);
                 }
             }
@@ -1909,9 +1887,6 @@ mod win_input {
                 }
             }
             flush_pending_mouse(self, &mut pending_mouse);
-
-            // Keep modifier tracking honest even if a hook event was dropped.
-            self.reconcile_physical_mods();
 
             let now = self.now_ms();
 
