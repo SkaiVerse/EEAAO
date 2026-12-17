@@ -1,3 +1,4 @@
+pub mod applog;
 pub mod config;
 pub mod hid;
 pub mod keymap;
